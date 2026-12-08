@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Быстрый подбор функции объекта</title>
+<style>
+  :root{--accent:#1A82FF;--text:#1b1f24;--muted:#4a5560;--line:#d5dbe1;--bg:#ffffff;--soft:#f4f7fa;}
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.45;}
+  main{max-width:980px;margin:0 auto;padding:16px;}
+  h1{font-size:1.5rem;margin:0 0 4px;}
+  h2{font-size:1.15rem;margin:28px 0 8px;padding-left:10px;border-left:4px solid var(--accent);}
+  h3{font-size:1rem;margin:0 0 6px;}
+  p.note{color:var(--muted);margin:4px 0 12px;font-size:.95rem;}
+  .card{border:1px solid var(--line);border-radius:8px;padding:12px;margin:0 0 12px;background:var(--bg);}
+  .card.soft{background:var(--soft);}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;}
+  .grid.two{grid-template-columns:repeat(2,1fr);}
+  .grid.four{grid-template-columns:repeat(4,1fr);}
+  label{display:block;font-size:.9rem;font-weight:600;margin:0 0 4px;color:var(--text);}
+  .unit{font-weight:400;color:var(--muted);}
+  input[type=number]{width:100%;min-height:44px;padding:8px 10px;font-size:1rem;border:1px solid #9aa6b2;border-radius:6px;color:var(--text);background:#fff;}
+  input[type=number]:focus{outline:3px solid rgba(26,130,255,.35);border-color:var(--accent);}
+  .meta{font-size:.85rem;color:var(--muted);margin-top:6px;}
+  .meta b{color:var(--text);font-weight:600;}
+  button{min-height:44px;padding:10px 18px;font-size:1rem;font-weight:600;border-radius:6px;cursor:pointer;font-family:inherit;}
+  button.primary{background:var(--accent);color:#fff;border:1px solid var(--accent);}
+  button.secondary{background:#fff;color:var(--accent);border:1px solid var(--accent);}
+  button:focus{outline:3px solid rgba(26,130,255,.35);outline-offset:2px;}
+  .actions{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0;}
+  table{width:100%;border-collapse:collapse;margin:8px 0 16px;font-size:.95rem;}
+  th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:right;vertical-align:top;}
+  th:first-child,td:first-child{text-align:left;}
+  thead th{border-bottom:2px solid var(--accent);font-weight:600;}
+  tr.total td{font-weight:700;border-top:2px solid var(--text);}
+  .bar{height:8px;background:var(--accent);border-radius:4px;min-width:2px;}
+  .barcell{width:22%;}
+  .disclaimer{margin-top:12px;padding:12px;border-left:4px solid var(--accent);background:var(--soft);font-weight:600;}
+  .warn{color:#8a1c1c;font-weight:600;}
+  .ok{color:#14532d;font-weight:600;}
+  ul.plain{margin:4px 0 0 18px;padding:0;color:var(--muted);font-size:.92rem;}
+  .tablewrap{overflow-x:auto;}
+  @media (max-width:640px){
+    .grid,.grid.two,.grid.four{grid-template-columns:1fr;}
+    .actions button{width:100%;}
+    h1{font-size:1.3rem;}
+    th,td{font-size:.88rem;padding:6px 4px;}
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Indicative Cost Estimate</h1>
+  <p class="note">Concept-design stage estimate by aggregated unit cost indicators (unit-cost method). Price level 2026, EUR. Accuracy −25&nbsp;% / +30&nbsp;%.</p>
+
+  <form id="calc" novalidate onsubmit="return false;">
+
+    <h2>1. Unit rates by work package (excl. VAT)</h2>
+    <p class="note">Minimum / base / maximum unit rate, € per unit, excluding VAT. Reliability: A — two or more verified analogues; B — calculated from a relevant analogue.</p>
+    <div id="rates"></div>
+
+    <h2>2. Aggregated cost indicators by work package, 2026, incl. VAT</h2>
+    <p class="note">All-in unit cost indicator = base unit rate × (1 + design fees + site supervision + contingency) × (1 + VAT). Enter the quantity for each package.</p>
+    <div class="card soft">
+      <div class="grid four">
+        <div><label for="m_design">Design fees <span class="unit">(% of construction works)</span></label><input type="number" id="m_design" min="0" step="0.1" value="6"></div>
+        <div><label for="m_super">Site supervision <span class="unit">(% of construction works)</span></label><input type="number" id="m_super" min="0" step="0.1" value="3"></div>
+        <div><label for="m_cont">Contingency <span class="unit">(% of construction works)</span></label><input type="number" id="m_cont" min="0" step="0.1" value="10"></div>
+        <div><label for="m_vat">VAT <span class="unit">(%)</span></label><input type="number" id="m_vat" min="0" step="0.1" value="21"></div>
+      </div>
+      <div class="actions"><button type="button" class="secondary" id="btnSync">Recalculate indicators from unit rates</button></div>
+    </div>
+    <div id="indicators"></div>
+
+    <h2>3. Operation and maintenance costs (O&amp;M) by zone</h2>
+    <p class="note">Annual operation and maintenance costs, % of construction cost per year. One field per zone.</p>
+    <div class="card"><div class="grid four" id="om"></div></div>
+
+    <h2>4. Construction cost by zone, incl. VAT</h2>
+    <p class="note">Construction cost per zone, € incl. VAT, all-in (design fees, site supervision and contingency included). One field per zone.</p>
+    <div class="card"><div class="grid four" id="zonecost"></div></div>
+
+    <div class="actions"><button type="button" class="primary" id="btnCalc">Посчитать</button></div>
+  </form>
+
+  <section id="out" aria-live="polite"></section>
+</main>
+
+<script>
+(function(){
+  "use strict";
+
+  var GROUPS = {
+    G1:"Streets and roads; public squares (CC 2112)",
+    G2:"Harbours and navigable canals (CC 2151)",
+    G3:"Non-residential buildings (CC 12)",
+    G4:"Sport and recreation constructions (CC 241)",
+    G5:"Historic or protected monuments (CC 1273)"
+  };
+
+  var PACKAGES = [
+    {id:"K1", group:"G1", name:"Promenade and squares, complete (Visočica limestone paving)", unit:"m²",
+     min:290, base:330, max:372, rel:"B", qty:3185,
+     src:"Public tenders: Sutomore promenade, phase I (208 €/m²); Igalo promenade (372 €/m² gross incl. utilities); natural stone surcharge from Montenegrin and regional price lists"},
+    {id:"B1", group:"G3", name:"Building, complete, rendered facade", unit:"m² GFA",
+     min:1960, base:2200, max:2515, rel:"A", qty:489,
+     src:"Monstat, construction cost component of new dwellings, Q2–Q3 2026 (Montenegro 1 960; coastal region 2 200–2 515 €/m²)"},
+    {id:"B1S", group:"G3", name:"Building, complete, Maljat limestone facade", unit:"m² GFA",
+     min:1974, base:2254, max:2610, rel:"B", qty:206,
+     src:"B1 + (Maljat cladding 70 / 100 / 130 €/m² − rendered facade 60 €/m²) × facade area / GFA 1.35"},
+    {id:"WL", group:"G3", name:"Inclined enclosure walls, reinforced concrete with Maljat cladding", unit:"m² wall",
+     min:220, base:300, max:430, rel:"B", qty:550,
+     src:"Cast-in-place reinforced concrete wall 150–300 €/m² (regional price list) + Maljat cladding 70–130 €/m²"},
+    {id:"P1", group:"G4", name:"Swimming pool: basin, grandstand, water treatment and heating", unit:"m² water surface",
+     min:3000, base:4000, max:5500, rel:"B", qty:900,
+     src:"Extrapolated from Kotor indoor pool reconstruction (4.5 M €, 33.33 × 25 m); cross-check: Podgorica Olympic pool roofing and extension, 10.5 M € excl. VAT"},
+    {id:"C1", group:"G5", name:"Revitalisation of historic building (Kapetanija, JRB)", unit:"m² GFA",
+     min:1420, base:2000, max:3437, rel:"B", qty:2300,
+     src:"Jusovača, Podgorica (>3 M € for >3 000 m², indexed to 2026); former Russian Legation, Cetinje (2.34 M €, indexed 2017→2026)"},
+    {id:"H1", group:"G2", name:"Pontoons and berths", unit:"lin. m",
+     min:5230, base:6973, max:9065, rel:"B", qty:141,
+     src:"Luka Budva aquatorium tender 2024: 334 711 € excl. VAT for 48 m of pontoons"}
+  ];
+
+  var ZONES = [
+    {id:1, name:"Zone 1 — Pool amphitheatre and Pizana beach", cost:6595857, om:2.0},
+    {id:2, name:"Zone 2 — Port and Harbour Master's square", cost:7715838, om:2.6},
+    {id:3, name:"Zone 3 — Old Town threshold", cost:0, om:2.0},
+    {id:4, name:"Zone 4 — Park behind the port", cost:0, om:2.0},
+    {id:5, name:"Zone 5 — Cultural hub", cost:2879800, om:3.0},
+    {id:6, name:"Zone 6", cost:0, om:2.0},
+    {id:7, name:"Zone 7", cost:0, om:2.0},
+    {id:8, name:"Zone 8", cost:0, om:2.0}
+  ];
+
+  var NOT_INCLUDED = [
+    "Planting — no verified Montenegrin unit rate",
+    "Footbridges — bespoke structures, no comparable analogue",
+    "Beach extension and removable steps — bespoke elements, no comparable analogue",
+    "Canopies (UHPC, TRC, GRC) — bespoke structures, no comparable analogue",
+    "Retaining walls — single regional source only",
+    "Breakwaters and mole — require hydrographic and geotechnical surveys and maritime engineering design",
+    "Trunk utilities outside the works area — depend on utility providers' conditions"
+  ];
+
+  function el(tag, attrs, html){
+    var e = document.createElement(tag);
+    if (attrs) { for (var k in attrs) { if (Object.prototype.hasOwnProperty.call(attrs,k)) e.setAttribute(k, attrs[k]); } }
+    if (html !== undefined) e.innerHTML = html;
+    return e;
+  }
+  function esc(s){ return String(s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c];}); }
+  function num(id){
+    var v = document.getElementById(id).value;
+    if (v === "" || v === null) return NaN;
+    return parseFloat(String(v).replace(",", "."));
+  }
+  var fmt0 = new Intl.NumberFormat("en-IE",{maximumFractionDigits:0});
+  var fmt1 = new Intl.NumberFormat("en-IE",{minimumFractionDigits:1,maximumFractionDigits:1});
+  function eur(v){ return "€ " + fmt0.format(Math.round(v)); }
+
+  function numberField(id, labelText, unit, value, step){
+    var wrap = el("div");
+    var lab = el("label", {"for":id}, esc(labelText) + ' <span class="unit">(' + esc(unit) + ')</span>');
+    var inp = el("input", {type:"number", id:id, min:"0", step:step || "any", value:String(value), inputmode:"decimal"});
+    wrap.appendChild(lab); wrap.appendChild(inp);
+    return wrap;
+  }
+
+  function buildRates(){
+    var box = document.getElementById("rates");
+    PACKAGES.forEach(function(p){
+      var card = el("div",{"class":"card"});
+      card.appendChild(el("h3",null, esc(p.id + " · " + p.name)));
+      var g = el("div",{"class":"grid"});
+      g.appendChild(numberField("r_min_"+p.id, "Minimum unit rate", "€ per " + p.unit, p.min, "1"));
+      g.appendChild(numberField("r_base_"+p.id, "Base unit rate", "€ per " + p.unit, p.base, "1"));
+      g.appendChild(numberField("r_max_"+p.id, "Maximum unit rate", "€ per " + p.unit, p.max, "1"));
+      card.appendChild(g);
+      card.appendChild(el("div",{"class":"meta"},
+        "<b>Unit:</b> " + esc(p.unit) + " · <b>Reliability:</b> " + esc(p.rel) +
+        " · <b>Object group:</b> " + esc(GROUPS[p.group]) + "<br><b>Source:</b> " + esc(p.src)));
+      box.appendChild(card);
+    });
+  }
+
+  function markupFactor(){
+    var d = num("m_design"), s = num("m_super"), c = num("m_cont"), v = num("m_vat");
+    if ([d,s,c,v].some(function(x){return isNaN(x) || x < 0;})) return NaN;
+    return (1 + (d + s + c) / 100) * (1 + v / 100);
+  }
+
+  function buildIndicators(){
+    var box = document.getElementById("indicators");
+    var f = markupFactor();
+    PACKAGES.forEach(function(p){
+      var card = el("div",{"class":"card"});
+      card.appendChild(el("h3",null, esc(p.id + " · " + p.name)));
+      var g = el("div",{"class":"grid two"});
+      g.appendChild(numberField("i_ind_"+p.id, "All-in unit cost indicator, incl. VAT", "€ per " + p.unit, Math.round(p.base * f), "1"));
+      g.appendChild(numberField("i_qty_"+p.id, "Quantity", p.unit, p.qty, "any"));
+      card.appendChild(g);
+      box.appendChild(card);
+    });
+  }
+
+  function syncIndicators(){
+    var f = markupFactor();
+    if (isNaN(f)) { alertMsg("Check the percentage fields: values must be numbers of 0 or more."); return; }
+    PACKAGES.forEach(function(p){
+      var b = num("r_base_"+p.id);
+      if (!isNaN(b) && b >= 0) document.getElementById("i_ind_"+p.id).value = String(Math.round(b * f));
+    });
+  }
+
+  function buildZones(){
+    var om = document.getElementById("om"), zc = document.getElementById("zonecost");
+    ZONES.forEach(function(z){
+      om.appendChild(numberField("z_om_"+z.id, z.name, "% per year", z.om, "0.1"));
+      zc.appendChild(numberField("z_cost_"+z.id, z.name, "€ incl. VAT", z.cost, "1000"));
+    });
+  }
+
+  function alertMsg(text){
+    var out = document.getElementById("out");
+    out.innerHTML = "";
+    out.appendChild(el("p",{"class":"warn"}, esc(text)));
+    out.appendChild(el("div",{"class":"disclaimer"}, "Ориентир, а не заключение. Нужны ПЗЗ, обследование и технические условия"));
+  }
+
+  function calculate(){
+    var errors = [];
+    var groupTotals = {};
+    Object.keys(GROUPS).forEach(function(g){ groupTotals[g] = {min:0, base:0, max:0, items:[]}; });
+
+    PACKAGES.forEach(function(p){
+      var rmin = num("r_min_"+p.id), rbase = num("r_base_"+p.id), rmax = num("r_max_"+p.id);
+      var ind = num("i_ind_"+p.id), qty = num("i_qty_"+p.id);
+      if ([rmin,rbase,rmax,ind,qty].some(function(x){return isNaN(x) || x < 0;})) { errors.push(p.id); return; }
+      if (rbase === 0 && (rmin > 0 || rmax > 0)) { errors.push(p.id); return; }
+      var kmin = rbase > 0 ? rmin / rbase : 1, kmax = rbase > 0 ? rmax / rbase : 1;
+      var base = ind * qty;
+      var t = groupTotals[p.group];
+      t.base += base; t.min += base * kmin; t.max += base * kmax;
+      if (qty > 0) t.items.push(p.id);
+    });
+
+    var zoneRows = [], zoneTotal = 0, omTotal = 0;
+    ZONES.forEach(function(z){
+      var c = num("z_cost_"+z.id), o = num("z_om_"+z.id);
+      if (isNaN(c) || c < 0 || isNaN(o) || o < 0) { errors.push("Zone " + z.id); return; }
+      var omv = c * o / 100;
+      zoneRows.push({name:z.name, cost:c, om:o, omv:omv});
+      zoneTotal += c; omTotal += omv;
+    });
+
+    if (errors.length) {
+      alertMsg("Check the input fields: " + errors.join(", ") + ". Values must be numbers of 0 or more.");
+      return;
+    }
+
+    var sum = {min:0, base:0, max:0};
+    Object.keys(groupTotals).forEach(function(g){ sum.min += groupTotals[g].min; sum.base += groupTotals[g].base; sum.max += groupTotals[g].max; });
+
+    var out = document.getElementById("out");
+    out.innerHTML = "";
+    out.appendChild(el("h2",null,"Aggregated cost indicators by object group"));
+
+    var wrap = el("div",{"class":"tablewrap"});
+    var html = "<table><caption class='note' style='text-align:left'>Construction cost, € incl. VAT, all-in</caption><thead><tr>" +
+      "<th scope='col'>Object group</th><th scope='col'>Minimum</th><th scope='col'>Base</th><th scope='col'>Maximum</th><th scope='col'>Share</th><th scope='col' class='barcell'><span class='unit'>Share of base</span></th></tr></thead><tbody>";
+    Object.keys(GROUPS).forEach(function(g){
+      var t = groupTotals[g];
+      var share = sum.base > 0 ? t.base / sum.base : 0;
+      html += "<tr><td>" + esc(GROUPS[g]) + (t.items.length ? "<br><span class='unit'>" + esc(t.items.join(", ")) + "</span>" : "") + "</td>" +
+        "<td>" + eur(t.min) + "</td><td>" + eur(t.base) + "</td><td>" + eur(t.max) + "</td>" +
+        "<td>" + fmt1.format(share * 100) + " %</td>" +
+        "<td class='barcell'><div class='bar' style='width:" + (share * 100).toFixed(1) + "%'></div></td></tr>";
+    });
+    html += "<tr class='total'><td>Total</td><td>" + eur(sum.min) + "</td><td>" + eur(sum.base) + "</td><td>" + eur(sum.max) + "</td><td>100 %</td><td></td></tr>";
+    html += "<tr><td>Accuracy band on base (−25 % / +30 %)</td><td>" + eur(sum.base * 0.75) + "</td><td>" + eur(sum.base) + "</td><td>" + eur(sum.base * 1.30) + "</td><td></td><td></td></tr>";
+    html += "</tbody></table>";
+    wrap.innerHTML = html;
+    out.appendChild(wrap);
+
+    out.appendChild(el("h2",null,"Construction cost and operation and maintenance costs by zone"));
+    var wrap2 = el("div",{"class":"tablewrap"});
+    var h2 = "<table><thead><tr><th scope='col'>Zone</th><th scope='col'>Construction cost, € incl. VAT</th><th scope='col'>O&amp;M, % per year</th><th scope='col'>O&amp;M, € per year</th></tr></thead><tbody>";
+    zoneRows.forEach(function(r){
+      h2 += "<tr><td>" + esc(r.name) + "</td><td>" + eur(r.cost) + "</td><td>" + fmt1.format(r.om) + " %</td><td>" + eur(r.omv) + "</td></tr>";
+    });
+    h2 += "<tr class='total'><td>Total</td><td>" + eur(zoneTotal) + "</td><td>" + (zoneTotal > 0 ? fmt1.format(omTotal / zoneTotal * 100) + " %" : "—") + "</td><td>" + eur(omTotal) + "</td></tr>";
+    h2 += "</tbody></table>";
+    wrap2.innerHTML = h2;
+    out.appendChild(wrap2);
+
+    var diff = sum.base > 0 ? (zoneTotal - sum.base) / sum.base : 0;
+    var check = el("p",{"class": Math.abs(diff) <= 0.01 ? "ok" : "warn"},
+      "Consistency check: total by zones vs. total by object groups (base) — difference " +
+      (diff >= 0 ? "+" : "") + fmt1.format(diff * 100) + " % (" + eur(zoneTotal - sum.base) + ")." +
+      (Math.abs(diff) <= 0.01 ? " Totals match." : " Update the zone figures in section 4."));
+    out.appendChild(check);
+
+    var ni = el("div",{"class":"card soft"});
+    ni.appendChild(el("h3",null,"Not included in this estimate"));
+    var ul = el("ul",{"class":"plain"});
+    NOT_INCLUDED.forEach(function(t){ ul.appendChild(el("li",null,esc(t))); });
+    ni.appendChild(ul);
+    out.appendChild(ni);
+
+    out.appendChild(el("div",{"class":"disclaimer"}, "Ориентир, а не заключение. Нужны ПЗЗ, обследование и технические условия"));
+    out.scrollIntoView({behavior:"smooth", block:"start"});
+  }
+
+  buildRates();
+  buildIndicators();
+  buildZones();
+  document.getElementById("btnSync").addEventListener("click", syncIndicators);
+  document.getElementById("btnCalc").addEventListener("click", calculate);
+})();
+</script>
+</body>
+</html>
