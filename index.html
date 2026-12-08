@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -92,6 +93,8 @@
 (function(){
   "use strict";
 
+  var DISCLAIMER = "Ориентир, а не заключение. Нужны ПЗЗ, обследование и технические условия";
+
   var GROUPS = {
     G1:"Streets and roads; public squares (CC 2112)",
     G2:"Harbours and navigable canals (CC 2151)",
@@ -144,6 +147,8 @@
     "Breakwaters and mole — require hydrographic and geotechnical surveys and maritime engineering design",
     "Trunk utilities outside the works area — depend on utility providers' conditions"
   ];
+
+  var lastResult = null;
 
   function el(tag, attrs, html){
     var e = document.createElement(tag);
@@ -224,15 +229,87 @@
   }
 
   function alertMsg(text){
+    lastResult = null;
     var out = document.getElementById("out");
     out.innerHTML = "";
     out.appendChild(el("p",{"class":"warn"}, esc(text)));
-    out.appendChild(el("div",{"class":"disclaimer"}, "Ориентир, а не заключение. Нужны ПЗЗ, обследование и технические условия"));
+    out.appendChild(el("div",{"class":"disclaimer"}, DISCLAIMER));
   }
 
+  /* ---------- CSV export ---------- */
+  function csvNum(v, decimals){
+    if (v === "" || v === null || v === undefined || (typeof v === "number" && isNaN(v))) return "";
+    var d = decimals || 0;
+    return (Math.round(v * Math.pow(10, d)) / Math.pow(10, d)).toFixed(d).replace(".", ",");
+  }
+  function csvCell(v){
+    var s = String(v === null || v === undefined ? "" : v);
+    if (/[";\n\r]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
+    return s;
+  }
+  function buildCsv(r){
+    var rows = [];
+    rows.push(["Indicative Cost Estimate — concept-design stage, price level 2026, EUR"]);
+    rows.push(["Accuracy -25 % / +30 %"]);
+    rows.push([]);
+    rows.push(["1. Unit rates by work package (excl. VAT)"]);
+    rows.push(["Code","Work package","Unit","Minimum, €","Base, €","Maximum, €","Reliability","Object group","Source"]);
+    r.packages.forEach(function(p){
+      rows.push([p.id, p.name, p.unit, csvNum(p.rmin), csvNum(p.rbase), csvNum(p.rmax), p.rel, GROUPS[p.group], p.src]);
+    });
+    rows.push([]);
+    rows.push(["2. Aggregated cost indicators by work package, 2026, incl. VAT"]);
+    rows.push(["Design fees, %", csvNum(r.markups.design,1)]);
+    rows.push(["Site supervision, %", csvNum(r.markups.supervision,1)]);
+    rows.push(["Contingency, %", csvNum(r.markups.contingency,1)]);
+    rows.push(["VAT, %", csvNum(r.markups.vat,1)]);
+    rows.push(["Code","Work package","Unit","All-in unit cost indicator incl. VAT, €","Quantity","Cost minimum, €","Cost base, €","Cost maximum, €"]);
+    r.packages.forEach(function(p){
+      rows.push([p.id, p.name, p.unit, csvNum(p.ind), csvNum(p.qty,1), csvNum(p.costMin), csvNum(p.costBase), csvNum(p.costMax)]);
+    });
+    rows.push([]);
+    rows.push(["Aggregated cost indicators by object group, € incl. VAT"]);
+    rows.push(["Object group","Work packages","Minimum, €","Base, €","Maximum, €","Share, %"]);
+    r.groups.forEach(function(g){
+      rows.push([g.name, g.items.join(", "), csvNum(g.min), csvNum(g.base), csvNum(g.max), csvNum(g.share*100,1)]);
+    });
+    rows.push(["Total","",csvNum(r.sum.min),csvNum(r.sum.base),csvNum(r.sum.max),"100,0"]);
+    rows.push(["Accuracy band on base (-25 % / +30 %)","",csvNum(r.sum.base*0.75),csvNum(r.sum.base),csvNum(r.sum.base*1.30),""]);
+    rows.push([]);
+    rows.push(["Construction cost and operation and maintenance costs by zone"]);
+    rows.push(["Zone","Construction cost incl. VAT, €","O&M, % per year","O&M, € per year"]);
+    r.zones.forEach(function(z){
+      rows.push([z.name, csvNum(z.cost), csvNum(z.om,1), csvNum(z.omv)]);
+    });
+    rows.push(["Total", csvNum(r.zoneTotal), r.zoneTotal > 0 ? csvNum(r.omTotal/r.zoneTotal*100,1) : "", csvNum(r.omTotal)]);
+    rows.push([]);
+    rows.push(["Consistency check: total by zones vs. total by object groups (base), %", csvNum(r.diff*100,1)]);
+    rows.push([]);
+    rows.push(["Not included in this estimate"]);
+    NOT_INCLUDED.forEach(function(t){ rows.push([t]); });
+    rows.push([]);
+    rows.push([DISCLAIMER]);
+    return rows.map(function(row){ return row.map(csvCell).join(";"); }).join("\r\n");
+  }
+  function downloadCsv(){
+    if (!lastResult) return;
+    var text = "\uFEFF" + buildCsv(lastResult);
+    var blob = new Blob([text], {type:"text/csv;charset=utf-8"});
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = "indicative_cost_estimate.csv";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 1000);
+  }
+
+  /* ---------- calculation ---------- */
   function calculate(){
     var errors = [];
     var groupTotals = {};
+    var pkgOut = [];
     Object.keys(GROUPS).forEach(function(g){ groupTotals[g] = {min:0, base:0, max:0, items:[]}; });
 
     PACKAGES.forEach(function(p){
@@ -245,6 +322,8 @@
       var t = groupTotals[p.group];
       t.base += base; t.min += base * kmin; t.max += base * kmax;
       if (qty > 0) t.items.push(p.id);
+      pkgOut.push({id:p.id, name:p.name, unit:p.unit, rel:p.rel, group:p.group, src:p.src,
+        rmin:rmin, rbase:rbase, rmax:rmax, ind:ind, qty:qty, costMin:base*kmin, costBase:base, costMax:base*kmax});
     });
 
     var zoneRows = [], zoneTotal = 0, omTotal = 0;
@@ -256,6 +335,9 @@
       zoneTotal += c; omTotal += omv;
     });
 
+    var markups = {design:num("m_design"), supervision:num("m_super"), contingency:num("m_cont"), vat:num("m_vat")};
+    if ([markups.design,markups.supervision,markups.contingency,markups.vat].some(function(x){return isNaN(x) || x < 0;})) errors.push("percentages in section 2");
+
     if (errors.length) {
       alertMsg("Check the input fields: " + errors.join(", ") + ". Values must be numbers of 0 or more.");
       return;
@@ -263,6 +345,14 @@
 
     var sum = {min:0, base:0, max:0};
     Object.keys(groupTotals).forEach(function(g){ sum.min += groupTotals[g].min; sum.base += groupTotals[g].base; sum.max += groupTotals[g].max; });
+    var diff = sum.base > 0 ? (zoneTotal - sum.base) / sum.base : 0;
+
+    var groupsOut = Object.keys(GROUPS).map(function(g){
+      var t = groupTotals[g];
+      return {name:GROUPS[g], items:t.items, min:t.min, base:t.base, max:t.max, share: sum.base > 0 ? t.base / sum.base : 0};
+    });
+
+    lastResult = {packages:pkgOut, groups:groupsOut, sum:sum, zones:zoneRows, zoneTotal:zoneTotal, omTotal:omTotal, diff:diff, markups:markups};
 
     var out = document.getElementById("out");
     out.innerHTML = "";
@@ -271,13 +361,11 @@
     var wrap = el("div",{"class":"tablewrap"});
     var html = "<table><caption class='note' style='text-align:left'>Construction cost, € incl. VAT, all-in</caption><thead><tr>" +
       "<th scope='col'>Object group</th><th scope='col'>Minimum</th><th scope='col'>Base</th><th scope='col'>Maximum</th><th scope='col'>Share</th><th scope='col' class='barcell'><span class='unit'>Share of base</span></th></tr></thead><tbody>";
-    Object.keys(GROUPS).forEach(function(g){
-      var t = groupTotals[g];
-      var share = sum.base > 0 ? t.base / sum.base : 0;
-      html += "<tr><td>" + esc(GROUPS[g]) + (t.items.length ? "<br><span class='unit'>" + esc(t.items.join(", ")) + "</span>" : "") + "</td>" +
-        "<td>" + eur(t.min) + "</td><td>" + eur(t.base) + "</td><td>" + eur(t.max) + "</td>" +
-        "<td>" + fmt1.format(share * 100) + " %</td>" +
-        "<td class='barcell'><div class='bar' style='width:" + (share * 100).toFixed(1) + "%'></div></td></tr>";
+    groupsOut.forEach(function(g){
+      html += "<tr><td>" + esc(g.name) + (g.items.length ? "<br><span class='unit'>" + esc(g.items.join(", ")) + "</span>" : "") + "</td>" +
+        "<td>" + eur(g.min) + "</td><td>" + eur(g.base) + "</td><td>" + eur(g.max) + "</td>" +
+        "<td>" + fmt1.format(g.share * 100) + " %</td>" +
+        "<td class='barcell'><div class='bar' style='width:" + (g.share * 100).toFixed(1) + "%'></div></td></tr>";
     });
     html += "<tr class='total'><td>Total</td><td>" + eur(sum.min) + "</td><td>" + eur(sum.base) + "</td><td>" + eur(sum.max) + "</td><td>100 %</td><td></td></tr>";
     html += "<tr><td>Accuracy band on base (−25 % / +30 %)</td><td>" + eur(sum.base * 0.75) + "</td><td>" + eur(sum.base) + "</td><td>" + eur(sum.base * 1.30) + "</td><td></td><td></td></tr>";
@@ -296,7 +384,6 @@
     wrap2.innerHTML = h2;
     out.appendChild(wrap2);
 
-    var diff = sum.base > 0 ? (zoneTotal - sum.base) / sum.base : 0;
     var check = el("p",{"class": Math.abs(diff) <= 0.01 ? "ok" : "warn"},
       "Consistency check: total by zones vs. total by object groups (base) — difference " +
       (diff >= 0 ? "+" : "") + fmt1.format(diff * 100) + " % (" + eur(zoneTotal - sum.base) + ")." +
@@ -310,7 +397,13 @@
     ni.appendChild(ul);
     out.appendChild(ni);
 
-    out.appendChild(el("div",{"class":"disclaimer"}, "Ориентир, а не заключение. Нужны ПЗЗ, обследование и технические условия"));
+    var act = el("div",{"class":"actions"});
+    var btn = el("button",{type:"button","class":"secondary",id:"btnCsv"},"Download CSV");
+    btn.addEventListener("click", downloadCsv);
+    act.appendChild(btn);
+    out.appendChild(act);
+
+    out.appendChild(el("div",{"class":"disclaimer"}, DISCLAIMER));
     out.scrollIntoView({behavior:"smooth", block:"start"});
   }
 
